@@ -2437,8 +2437,20 @@ function onResize() {
   camera.updateProjectionMatrix();
 }
 
-function buildTitleScene() {
+// First station of the route the title backdrop should show. Defaults to
+// the default route's first station; selectRoute() keeps it in sync via
+// rebuildTitle(). It is module state (not derived from state.route) because
+// returnToTitle() nulls state.route before dispose() rebuilds the scene.
+let titleStationName = firstStationName('delhi-mainline');
+function firstStationName(routeId) {
+  const r = (DATA.routes || []).find((x) => x.id === routeId);
+  return (r && r.stations && r.stations[0] && r.stations[0].name) || 'New Delhi';
+}
+
+function buildTitleScene(stationName) {
+  if (stationName) titleStationName = stationName;
   if (titleGroup) { scene.remove(titleGroup); titleGroup = null; }
+  cloudsArr.length = 0; // clouds are rebuilt below; don't let stale ones pile up
   titleGroup = new THREE.Group();
   const g = titleGroup;
   // Ground + ballast + rails (straight, along Z).
@@ -2451,8 +2463,8 @@ function buildTitleScene() {
   g.add(mk(boxGeo(4.6, 0.25, 130), lam(0x6b6259), 0, 0.05, -20));
   const railMat = std(0xb8bcc0, 0.35, 0.9);
   for (const dx of [-GAUGE_HALF, GAUGE_HALF]) g.add(mk(boxGeo(0.07, 0.16, 130), railMat, dx, 0.2, -20));
-  // Station (Chennai Central as the attract backdrop).
-  const st = safeModel('buildStation', [{ name: 'Chennai Central', km: 0 }, { features: { tracks: 2 } }], fbStation);
+  // Station (first station of the selected route as the attract backdrop).
+  const st = safeModel('buildStation', [{ name: titleStationName, km: 0 }, { features: { tracks: 2 } }], fbStation);
   st.position.set(0, 0, -20);
   st.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   g.add(st);
@@ -2488,6 +2500,17 @@ function buildTitleScene() {
   }
   scene.add(g);
   titleAngle = 0.6;
+}
+
+// Rebuild the title backdrop for a station (called when the route changes
+// on the title screen). Records the name even off the title screen, so a
+// later return to title shows the right station; only rebuilds the scene
+// while on the title screen — rebuilding mid-journey would drop a station
+// into the driving world.
+function rebuildTitle(stationName) {
+  if (stationName) titleStationName = stationName;
+  if (!scene || state.screen !== 'title') return;
+  buildTitleScene(titleStationName);
 }
 
 function init(container) {
@@ -3634,10 +3657,13 @@ function updateCamera(dt) {
       const idx = Math.min(2, coachLens.length - 1);
       const cz = coachCenterZ(idx);
       const c = new THREE.Vector3().copy(fp).addScaledVector(tg, cz);
-      camera.position.copy(c).addScaledVector(lat, 4.6).addScaledVector(tg, 1.5);
-      camera.position.y = fp.y + 2.0;
-      look.copy(c).addScaledVector(tg, 35);
-      look.y = fp.y + 1.2;
+      // Stand beside the coach door and look along the train itself (not
+      // far down the centreline), so the coaches fill the frame instead of
+      // sitting cut off at the left edge.
+      camera.position.copy(c).addScaledVector(lat, 4.6).addScaledVector(tg, -1.5);
+      camera.position.y = fp.y + 2.2;
+      look.copy(c).addScaledVector(tg, 13);
+      look.y = fp.y + 1.6;
       camera.lookAt(look);
       break;
     }
@@ -3645,7 +3671,9 @@ function updateCamera(dt) {
       const rear = new THREE.Vector3().copy(fp).addScaledVector(tg, -trainLen);
       camera.position.copy(rear).addScaledVector(tg, -9);
       camera.position.y = fp.y + 3.4;
-      look.copy(rear).addScaledVector(tg, -70);
+      // Look forward at the train from behind it (was: looking away from
+      // the train down empty track, so the train was never in frame).
+      look.copy(rear).addScaledVector(tg, 70);
       look.y = fp.y + 1.0;
       camera.lookAt(look);
       break;
@@ -3783,6 +3811,7 @@ const Engine = {
   update,
   setCamera,
   cycleCamera,
+  rebuildTitle,
   setTimeOfDay,
   setWeather,
   setHeadlight,
@@ -6334,6 +6363,13 @@ function selectRoute(id) {
   state.route = id;
   renderRouteList();
   renderDetail();
+  // Keep the 3D title backdrop in step with the chosen route: rebuild the
+  // title station with the selected route's first station.
+  const r = DATA.routes.find((x) => x.id === id);
+  const eng = (typeof window !== 'undefined' && window.BRS) ? window.BRS.Engine : null;
+  if (r && r.stations && r.stations[0] && eng && typeof eng.rebuildTitle === 'function') {
+    eng.rebuildTitle(r.stations[0].name);
+  }
 }
 function syncSelects() {
   if (locoSelectEl) locoSelectEl.value = sel.locoId;
